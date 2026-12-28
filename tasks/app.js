@@ -5,6 +5,7 @@ import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.14.1/fireba
 import { getAuth, GoogleAuthProvider, signInWithPopup, onAuthStateChanged, signOut } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
 import { getFirestore, collection, doc, onSnapshot, setDoc, deleteDoc, deleteField } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 import { firebaseConfig } from './config.js';
+import { createTv } from './tv.js';
 
 const EMOJIS = ['🪥', '🛏️', '👕', '🎒', '📚', '✏️', '🎹', '🎻', '⚽', '🏊', '🧹', '🧺', '🍽️', '🐶', '🐱', '🌱', '🗑️', '🚿', '🦷', '💊',
   '🥣', '🍎', '💧', '📖', '🧮', 'π', '🔬', '🎨', '🧩', '💻', '📝', '🏃', '🚲', '🧘', '😴', '🙏', '💌', '🛁', '🧦', '⭐', '🎯'];
@@ -201,6 +202,27 @@ function timerLabel(t, key, isDone) {
   return ` · ⏱ ${mins(ms)} of ${need} min${tm?.since ? ' (running)' : ''}`;
 }
 
+// ---------- TV view (tv.js) ----------
+const tv = createTv({
+  getToken: () => state.user.getIdToken(),
+  getDate: () => state.date,
+  setDate: (d) => goTo(d),
+  getKids: () => state.kids,
+  rerender: () => { if (state.view === 'tv') render(); },
+  toast, esc,
+});
+// The girls keep earning while the phone is in a pocket: ask again when the page comes back.
+document.addEventListener('visibilitychange', () => { if (!document.hidden && state.user && !state.denied && state.view === 'tv') tv.load(); });
+
+const sameWeek = (a, b) => { const mon = (d) => ymd(new Date(d.getFullYear(), d.getMonth(), d.getDate() - ((d.getDay() + 6) % 7))); return mon(a) === mon(b); };
+// Moves to a day. TV is only given for days that have come.
+function goTo(date) {
+  const from = state.date;
+  state.date = state.view === 'tv' && ymd(date) > ymd(new Date()) ? new Date() : date;
+  listenDone();
+  if (state.view === 'tv' && !sameWeek(from, state.date)) tv.load(); else render();
+}
+
 // ---------- main view ----------
 function render() {
   if (state.denied || !state.user) return;
@@ -227,18 +249,19 @@ function render() {
       <div class="grow"><h1>${esc(heading)}</h1><small>${esc(sub)}</small></div>
       <button class="nav" id="prev" aria-label="Previous day">‹</button>
       <button class="pill" id="today">Today</button>
-      <button class="nav" id="next" aria-label="Next day">›</button>
+      <button class="nav" id="next" aria-label="Next day" ${state.view === 'tv' && today ? 'disabled' : ''}>›</button>
     </header>
-    <div class="views"><button class="chip ${state.view === 'list' ? 'on' : ''}" data-view="list">List</button><button class="chip ${state.view === 'calendar' ? 'on' : ''}" data-view="calendar">Calendar</button></div>
-    <main>${!state.kids.length ? '<div class="empty">Waiting for the Family Hub screen to connect…</div>' : state.view === 'calendar' ? calendarHtml(key) : kidsHtml}
+    <div class="views"><button class="chip ${state.view === 'list' ? 'on' : ''}" data-view="list">List</button><button class="chip ${state.view === 'calendar' ? 'on' : ''}" data-view="calendar">Calendar</button><button class="chip ${state.view === 'tv' ? 'on' : ''}" data-view="tv">📺 TV</button></div>
+    <main>${state.view === 'tv' ? tv.html() : !state.kids.length ? '<div class="empty">Waiting for the Family Hub screen to connect…</div>' : state.view === 'calendar' ? calendarHtml(key) : kidsHtml}
       <p class="muted" style="text-align:center;font-size:.85rem">Signed in as ${esc(state.user.email)} · <a href="#" id="out" style="color:inherit">Sign out</a></p>
     </main>`;
-  const shift = (n) => { state.date = new Date(state.date.getFullYear(), state.date.getMonth(), state.date.getDate() + n); listenDone(); render(); };
+  const shift = (n) => goTo(new Date(state.date.getFullYear(), state.date.getMonth(), state.date.getDate() + n));
   document.getElementById('prev').onclick = () => shift(-1);
   document.getElementById('next').onclick = () => shift(1);
-  document.getElementById('today').onclick = () => { state.date = new Date(); listenDone(); render(); };
+  document.getElementById('today').onclick = () => goTo(new Date());
   document.getElementById('out').onclick = (e) => { e.preventDefault(); signOut(auth); };
-  for (const b of $app.querySelectorAll('[data-view]')) b.onclick = () => { state.view = b.dataset.view; try { localStorage.setItem('phone-view', state.view); } catch { /* ignore */ } render(); };
+  for (const b of $app.querySelectorAll('[data-view]')) b.onclick = () => { state.view = b.dataset.view; try { localStorage.setItem('phone-view', state.view); } catch { /* ignore */ } if (state.view === 'tv') { goTo(state.date); tv.load(); } else render(); };
+  if (state.view === 'tv') tv.wire($app);
   for (const b of $app.querySelectorAll('[data-toggle]')) b.onclick = () => toggle(b.dataset.toggle);
   for (const b of $app.querySelectorAll('[data-edit]')) b.onclick = () => editTask(state.tasks.find((t) => t.id === b.dataset.edit));
   for (const b of $app.querySelectorAll('[data-add]')) b.onclick = () => editTask(null, b.dataset.add);
@@ -314,7 +337,9 @@ function editTask(task, kidId) {
 
 onAuthStateChanged(auth, (user) => {
   state.user = user;
+  tv.reset();
   if (!user) { stopListening(); renderSignIn(); return; }
   $app.innerHTML = '<div class="center"><div class="box muted">Loading tasks…</div></div>';
   listen();
+  if (state.view === 'tv') tv.load();
 });
